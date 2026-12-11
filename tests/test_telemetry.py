@@ -1890,6 +1890,38 @@ class TestPoolExpectedDevices:
         ]
 
     @patch("srtctl.cli.mixins.telemetry_stage.start_srun_process")
+    def test_a_mixed_job_plans_its_worker_gpus_then_its_pool_and_samples_both(self, mock_srun, tmp_path):
+        mock_srun.return_value = _running_exporter()
+        processes = [_worker("node-a", range(4), mode="decode")]
+        harness = _power_harness(tmp_path, processes, pools={"sim": ("node-b",)}, gpus_per_node=2)
+
+        session = harness.start_power_telemetry(ProcessRegistry(job_id="12345"))
+        session.stop_and_finalize()
+
+        assert mock_srun.call_args.kwargs["nodelist"] == ["node-a", "node-b"]
+        manifest = json.loads((tmp_path / "power" / "manifest.json").read_text())
+        assert manifest["expected_devices"] == [
+            *(device.to_dict() for device in build_expected_devices(processes)),
+            *(
+                {
+                    "hostname": "node-b",
+                    "gpu_index": gpu,
+                    "assignments": [
+                        {
+                            "worker_role": "sim",
+                            "worker_index": 0,
+                            "worker_process": 0,
+                            "het_group": None,
+                            "kind": "pool",
+                        }
+                    ],
+                }
+                for gpu in range(2)
+            ),
+        ]
+        assert all("kind" not in d["assignments"][0] for d in manifest["expected_devices"] if d["hostname"] == "node-a")
+
+    @patch("srtctl.cli.mixins.telemetry_stage.start_srun_process")
     def test_an_engine_only_job_plans_exactly_its_worker_gpus(self, mock_srun, tmp_path):
         mock_srun.return_value = _running_exporter()
         processes = [_worker("node-a", range(4)), _worker("node-b", range(4), index=1)]
