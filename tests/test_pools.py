@@ -141,6 +141,12 @@ def test_pool_rules() -> None:
         _load(frontend={"type": "none"})
 
 
+@pytest.mark.parametrize("role", ["prefill", "decode", "agg"])
+def test_a_pool_cannot_take_an_engine_role_name(role: str) -> None:
+    with pytest.raises(ValidationError, match="cannot be named after an engine role"):
+        _load(services=[{**TOY["services"][0], "name": role}, TOY["services"][1]])
+
+
 def test_pools_are_refused_on_heterogeneous_jobs() -> None:
     data = _data(frontend={"type": "dynamo"})
     data["resources"] = {"gpu_type": "b200", "gpus_per_node": 8, "het_jobs": True}

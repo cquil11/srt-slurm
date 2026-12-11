@@ -3134,6 +3134,13 @@ class SrtConfig:
                 "services[].nodes (pools) are not supported together with resources.het_jobs: true; "
                 f"owners: {', '.join(svc.name for svc in owners)}"
             )
+        # Power telemetry labels a pool node's GPUs with the service's name, next to the engine roles.
+        clashing = [svc.name for svc in owners if svc.name in ROLE_NAMES]
+        if clashing:
+            raise ValidationError(
+                f"services[{', '.join(clashing)}].nodes: a pool cannot be named after an engine role "
+                f"({', '.join(ROLE_NAMES)}); rename the service"
+            )
         owner_names = {svc.name for svc in owners}
         for svc in self.services:
             pool = svc.placement.pool if svc.placement is not None else None

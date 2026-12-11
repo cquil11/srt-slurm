@@ -149,6 +149,7 @@ The implied dcgm and node exporters run on `compute`, so tachometer scrapes pool
 - Pool sizes are fixed in the recipe. There is no `rest` or `auto`.
 - `resources.het_jobs: true` (heterogeneous SLURM jobs) refuses pools; the two components already partition the allocation.
 - An owner cannot be `dedicated`, `head` or `infra`, and cannot ride another pool.
+- An owner cannot be named `prefill`, `decode` or `agg`; power telemetry keeps pool GPUs apart from engine roles.
 - The allocation must be at least the engine nodes plus every pool. A short allocation fails at startup with `allocation has N non-reserved node(s) but the recipe needs M`.
 
 ## Checklist for a new pool recipe
