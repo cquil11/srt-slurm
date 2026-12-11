@@ -198,6 +198,17 @@ class TestRetainedPackage:
         assert report.ok is True, report.failures
         assert report.summary["expected_devices"] == 8
 
+    def test_pool_gpus_stay_out_of_engine_role_counts_in_a_mixed_package(self, package):
+        """A decode worker next to a pool: ``--expect-role decode`` counts the worker's GPUs only."""
+        engine = build_expected_devices(_processes()[1:])
+        pool = build_pool_expected_devices({"sim": ("node-c",)}, gpus_per_node=4)
+        log_dir, power_dir = package(expected=[*engine, *pool])
+
+        report = _validate(power_dir, log_dir, expected_roles={"prefill": 0, "decode": 4})
+
+        assert report.ok is True, report.failures
+        assert report.summary["expected_devices"] == 8
+
     def test_cli_exits_zero_on_a_valid_package(self, package, capsys):
         log_dir, power_dir = package()
 
@@ -883,7 +894,16 @@ class TestDamagedManifest:
                 lambda m: m["expected_devices"][0]["assignments"][0].update(worker_index="first"),
                 id="non-numeric-worker-index",
             ),
-            pytest.param(lambda m: m["expected_devices"][0]["assignments"][0].update(worker_role=""), id="empty-role"),
+            pytest.param(lambda m: m["expected_devices"][0]["assignments"][0].update(worker_role="prefil"), id="role"),
+            pytest.param(
+                lambda m: m["expected_devices"][0]["assignments"][0].update(kind="pool", worker_role=""),
+                id="empty-pool-name",
+            ),
+            pytest.param(
+                lambda m: m["expected_devices"][0]["assignments"][0].update(kind="pool", worker_role="decode"),
+                id="pool-named-after-an-engine-role",
+            ),
+            pytest.param(lambda m: m["expected_devices"][0]["assignments"][0].update(kind="sidecar"), id="kind"),
             pytest.param(lambda m: m["expected_windows"][0].update(concurrency=True), id="bool-concurrency"),
             pytest.param(lambda m: m["expected_windows"][0].update(concurrency=0), id="zero-concurrency"),
             pytest.param(lambda m: m["expected_devices"][0].update(gpu_index=-1), id="negative-index"),
@@ -906,7 +926,7 @@ class TestDamagedManifest:
         assert any("manifest malformed" in failure for failure in report.failures)
 
     def test_an_identity_proof_worker_outside_the_engine_roles_is_malformed(self, package):
-        """Only engine workers are probed, so a pool name can never be a probed worker's role."""
+        """Only engine workers are probed, so a pool assignment can never be a probed worker's."""
         log_dir, power_dir = package()
         manifest = json.loads((power_dir / MANIFEST_FILENAME).read_text())
         manifest["worker_identity_proof"] = {
@@ -915,7 +935,13 @@ class TestDamagedManifest:
             "workers": [
                 {
                     "hostname": "node-a",
-                    "assignment": {"worker_role": "sim", "worker_index": 0, "worker_process": 0, "het_group": None},
+                    "assignment": {
+                        "worker_role": "sim",
+                        "worker_index": 0,
+                        "worker_process": 0,
+                        "het_group": None,
+                        "kind": "pool",
+                    },
                     "step_name": "sim_0",
                     "step_id": "1.0",
                     "gpu_uuids": ["GPU-node-a0"],

@@ -1876,7 +1876,13 @@ class TestPoolExpectedDevices:
                 "hostname": node,
                 "gpu_index": gpu,
                 "assignments": [
-                    {"worker_role": "sim", "worker_index": ordinal, "worker_process": 0, "het_group": None}
+                    {
+                        "worker_role": "sim",
+                        "worker_index": ordinal,
+                        "worker_process": 0,
+                        "het_group": None,
+                        "kind": "pool",
+                    }
                 ],
             }
             for ordinal, node in enumerate(("node-a", "node-b"))

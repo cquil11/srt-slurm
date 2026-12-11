@@ -20,15 +20,27 @@ DeviceKey = tuple[str, int]
 
 WORKER_ROLES = ("prefill", "decode", "agg")
 
+# What claims a GPU: an engine worker process, or a service pool (``services[].nodes``)
+# that owns the whole node. Engine assignments omit ``kind`` on the wire, so manifests
+# from engine-only jobs are unchanged.
+ENGINE_KIND = "engine"
+POOL_KIND = "pool"
+ASSIGNMENT_KINDS = (ENGINE_KIND, POOL_KIND)
+
 
 @dataclass(frozen=True)
 class DeviceAssignment:
-    """One backend process's claim on a physical GPU."""
+    """One backend process's or service pool's claim on a physical GPU.
+
+    ``worker_role`` is the engine role for an engine assignment and the owning
+    service's name for a pool assignment; ``kind`` tells the two apart.
+    """
 
     worker_role: str
     worker_index: int
     worker_process: int
     het_group: int | None
+    kind: str = ENGINE_KIND
 
     @classmethod
     def from_process(cls, process: Process) -> DeviceAssignment:
@@ -42,15 +54,18 @@ class DeviceAssignment:
     @property
     def is_engine_worker(self) -> bool:
         """An engine role's process, the only kind the worker GPU identity probe can attribute."""
-        return self.worker_role in WORKER_ROLES
+        return self.kind == ENGINE_KIND
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "worker_role": self.worker_role,
             "worker_index": self.worker_index,
             "worker_process": self.worker_process,
             "het_group": self.het_group,
         }
+        if self.kind != ENGINE_KIND:
+            payload["kind"] = self.kind
+        return payload
 
 
 @dataclass(frozen=True)
@@ -97,15 +112,20 @@ def build_pool_expected_devices(pools: Mapping[str, Sequence[str]], gpus_per_nod
     A pool (``services[].nodes``) owns whole nodes, so each carries every one of
     the job's ``gpus_per_node`` GPUs, the count the sbatch ``--gpus-per-node``
     directive requests. ``pools`` is the allocation's carve (``runtime.nodes.pools``):
-    ``config.pool_services`` in declaration order. The service name is the role
-    and the node's ordinal within its pool the worker index; a pool never rides a
-    heterogeneous job, so the het group is None.
+    ``config.pool_services`` in declaration order. Each assignment is
+    ``kind="pool"``, with the service name as the role and the node's ordinal
+    within its pool as the worker index; a pool never rides a heterogeneous
+    job, so the het group is None.
     """
     return [
         ExpectedDevice(
             hostname=node,
             gpu_index=gpu_index,
-            assignments=(DeviceAssignment(worker_role=name, worker_index=ordinal, worker_process=0, het_group=None),),
+            assignments=(
+                DeviceAssignment(
+                    worker_role=name, worker_index=ordinal, worker_process=0, het_group=None, kind=POOL_KIND
+                ),
+            ),
         )
         for name, nodes in pools.items()
         for ordinal, node in enumerate(nodes)

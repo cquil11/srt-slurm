@@ -40,6 +40,8 @@ from srtctl.core.power.identity import WorkerGpuIdentity, WorkerIdentityProof, i
 from srtctl.core.power.manifest import STATUS_COMPLETE, ArtifactError, ExpectedWindow, WindowValidation
 from srtctl.core.power.samples import ObservedDevice, SampleRow, derive_observed_devices, read_samples
 from srtctl.core.power.topology import (
+    ASSIGNMENT_KINDS,
+    ENGINE_KIND,
     WORKER_ROLES,
     DeviceAssignment,
     ExpectedDevice,
@@ -526,6 +528,29 @@ def _role(value: Any) -> str:
     return value
 
 
+def _assignment(raw: Any, *, allowed_kinds: tuple[str, ...] = ASSIGNMENT_KINDS) -> DeviceAssignment:
+    """One manifest assignment. An engine assignment (no ``kind``) must name an engine role;
+    a ``kind: pool`` assignment names its service, which can never be an engine role."""
+    if not isinstance(raw, dict):
+        raise TypeError(f"assignment is not an object: {raw!r}")
+    kind = raw.get("kind", ENGINE_KIND)
+    if kind not in allowed_kinds:
+        raise ValueError(f"assignment kind is not one of {allowed_kinds}: {kind!r}")
+    if kind == ENGINE_KIND:
+        role = _role(raw["worker_role"])
+    else:
+        role = _text(raw["worker_role"], "worker_role")
+        if role in WORKER_ROLES:
+            raise ValueError(f"pool assignment is named after an engine role: {role!r}")
+    return DeviceAssignment(
+        worker_role=role,
+        worker_index=_whole(raw["worker_index"], "worker_index", minimum=0),
+        worker_process=_whole(raw["worker_process"], "worker_process", minimum=0),
+        het_group=None if raw.get("het_group") is None else _whole(raw["het_group"], "het_group", minimum=0),
+        kind=kind,
+    )
+
+
 def _whole(value: Any, label: str, *, minimum: int) -> int:
     """A JSON integer. ``bool`` is excluded because ``int(True)`` silently passes."""
     if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
@@ -579,16 +604,8 @@ def _worker_identity(manifest: dict[str, Any]) -> WorkerIdentityProof | None:
         workers.append(
             WorkerGpuIdentity(
                 hostname=_text(entry["hostname"], "hostname"),
-                assignment=DeviceAssignment(
-                    worker_role=_role(assignment["worker_role"]),
-                    worker_index=_whole(assignment["worker_index"], "worker_index", minimum=0),
-                    worker_process=_whole(assignment["worker_process"], "worker_process", minimum=0),
-                    het_group=(
-                        None
-                        if assignment.get("het_group") is None
-                        else _whole(assignment["het_group"], "het_group", minimum=0)
-                    ),
-                ),
+                # Only engine workers are probed, so a pool assignment here is malformed.
+                assignment=_assignment(assignment, allowed_kinds=(ENGINE_KIND,)),
                 step_name=_text(entry["step_name"], "step_name"),
                 step_id=_text(entry["step_id"], "step_id"),
                 gpu_uuids=tuple(uuids),
@@ -606,20 +623,7 @@ def _expected_devices(manifest: dict[str, Any]) -> list[ExpectedDevice]:
         raw_assignments = entry.get("assignments") or []
         if not isinstance(raw_assignments, list) or not raw_assignments:
             raise ValueError(f"assignments is not a non-empty list: {raw_assignments!r}")
-        assignments = tuple(
-            DeviceAssignment(
-                # An engine role, or the owning service's name on a pool node.
-                worker_role=_text(assignment["worker_role"], "worker_role"),
-                worker_index=_whole(assignment["worker_index"], "worker_index", minimum=0),
-                worker_process=_whole(assignment["worker_process"], "worker_process", minimum=0),
-                het_group=(
-                    None
-                    if assignment.get("het_group") is None
-                    else _whole(assignment["het_group"], "het_group", minimum=0)
-                ),
-            )
-            for assignment in raw_assignments
-        )
+        assignments = tuple(_assignment(assignment) for assignment in raw_assignments)
         devices.append(
             ExpectedDevice(
                 hostname=_text(entry["hostname"], "hostname"),
@@ -652,10 +656,11 @@ def _check_topology(
             failures.append("distinct het-group assertion not evaluated because worker roles conflict")
         return failures
 
+    # ``--expect-role`` names engine roles only; a pool device carries its service's name.
+    engine_keys = {device.key for device in expected_devices if any(a.is_engine_worker for a in device.assignments)}
     counts: dict[str, int] = {}
-    for role in roles.values():
-        # A pool device carries its service's name; ``--expect-role`` names engine roles only.
-        if role in WORKER_ROLES:
+    for key, role in roles.items():
+        if key in engine_keys:
             counts[role] = counts.get(role, 0) + 1
 
     if expected_roles is not None:

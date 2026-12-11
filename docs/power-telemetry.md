@@ -221,8 +221,12 @@ group live once in the manifest topology. The collector retains all GPU samples,
 including idle GPUs on an exclusive worker node. GPU energy totals include only
 worker GPUs; CPU energy remains whole socket. A service pool node
 (`services[].nodes`) is planned whole: each of the job's `gpus_per_node` GPUs on
-it is expected under the service's name (`worker_role`), with the node's ordinal
-in its pool as `worker_index`. A pool node that reports more GPUs than planned
+it is expected with `"kind": "pool"`, the service's name as `worker_role`, and the
+node's ordinal in its pool as `worker_index`. Engine assignments omit `kind` and
+must name `prefill`, `decode`, or `agg`; a pool can never take one of those names,
+so the validator rejects an engine assignment with any other role as malformed.
+`kind` is additive: engine-only manifests are unchanged, so `schema_version`
+stays 1. `--expect-role` counts engine GPUs only. A pool node that reports more GPUs than planned
 is `unexpected_device` with no excuse, since no probe records which GPUs a pool
 service holds; a GPU on a node that hosts neither a worker nor a pool is
 `unexpected_device` too.

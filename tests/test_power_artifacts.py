@@ -44,6 +44,7 @@ from srtctl.core.power.samples import (
     read_samples,
 )
 from srtctl.core.power.topology import (
+    POOL_KIND,
     DeviceAssignment,
     ExpectedDevice,
     build_expected_devices,
@@ -411,10 +412,10 @@ class TestExpectedTopology:
 
         assert [d.key for d in devices] == [("node-c", 0), ("node-c", 1), ("node-d", 0), ("node-d", 1)]
         assert [d.assignments for d in devices] == [
-            (DeviceAssignment("sim", 0, 0, None),),
-            (DeviceAssignment("sim", 0, 0, None),),
-            (DeviceAssignment("sim", 1, 0, None),),
-            (DeviceAssignment("sim", 1, 0, None),),
+            (DeviceAssignment("sim", 0, 0, None, kind=POOL_KIND),),
+            (DeviceAssignment("sim", 0, 0, None, kind=POOL_KIND),),
+            (DeviceAssignment("sim", 1, 0, None, kind=POOL_KIND),),
+            (DeviceAssignment("sim", 1, 0, None, kind=POOL_KIND),),
         ]
         assert not any(a.is_engine_worker for d in devices for a in d.assignments)
         assert resolve_roles(devices) == ({d.key: "sim" for d in devices}, ())
@@ -425,6 +426,16 @@ class TestExpectedTopology:
 
         assert [(d.hostname, d.assignments[0].worker_role) for d in devices] == [("node-b", "b"), ("node-a", "a")]
         assert build_pool_expected_devices({}, gpus_per_node=8) == []
+
+    def test_only_pool_assignments_carry_a_kind_on_the_wire(self):
+        """Engine-only manifests stay byte-identical; a pool assignment says it is one."""
+        engine = build_expected_devices([_process("node-a", [0], "decode")])[0]
+        pool = build_pool_expected_devices({"sim": ("node-b",)}, gpus_per_node=1)[0]
+
+        assert "kind" not in engine.to_dict()["assignments"][0]
+        assert pool.to_dict()["assignments"][0]["kind"] == POOL_KIND
+        assert engine.assignments[0].is_engine_worker
+        assert not pool.assignments[0].is_engine_worker
 
 
 class TestSampleArtifact:
