@@ -562,12 +562,39 @@ def load_gpu_roles(manifest_path: Path) -> dict[tuple[str, int], set[str]]:
     return roles
 
 
-def load_gpu_samples(path: Path, roles: dict[tuple[str, int], set[str]] | None) -> GpuSamples:
+def load_gpu_pool_devices(manifest_path: Path) -> frozenset[tuple[str, int]]:
+    """Devices only a service pool claims (every assignment ``kind: pool``); engine devices never are."""
+    manifest = json.loads(manifest_path.read_text())
+    return frozenset(
+        (device["hostname"], device["gpu_index"])
+        for device in manifest.get("expected_devices", [])
+        if device["assignments"] and all(assignment.get("kind") == "pool" for assignment in device["assignments"])
+    )
+
+
+def load_gpu_samples(
+    path: Path,
+    roles: dict[tuple[str, int], set[str]] | None,
+    pool_devices: frozenset[tuple[str, int]] = frozenset(),
+) -> GpuSamples:
     with path.open(newline="", encoding="utf-8") as handle:
-        return load_gpu_samples_from(handle, roles)
+        return load_gpu_samples_from(handle, roles, pool_devices)
 
 
-def load_gpu_samples_from(handle: TextIO, roles: dict[tuple[str, int], set[str]] | None) -> GpuSamples:
+def load_gpu_samples_from(
+    handle: TextIO,
+    roles: dict[tuple[str, int], set[str]] | None,
+    pool_devices: frozenset[tuple[str, int]] = frozenset(),
+) -> GpuSamples:
+    """Per-device, per-node and per-role GPU power series.
+
+    ``pool_devices`` are the GPUs a service pool owns. They keep their per-device
+    series and a per-role row under the service's name, but stay out of the
+    per-node series (and so ``gpu_total_joules``) whenever the job also has
+    engine GPUs, so a pool never counts toward a serving job's GPU energy or
+    perf/W. A services-only job has nothing else to total, so its pool GPUs do.
+    """
+    excluded = pool_devices if roles is not None and set(roles) - pool_devices else frozenset()
     per_device: dict[tuple[str, int], list[tuple[float, float]]] = {}
     node_totals: dict[str, dict[float, float]] = {}
     role_totals: dict[str, dict[str, dict[float, float]]] = {}
@@ -583,8 +610,9 @@ def load_gpu_samples_from(handle: TextIO, roles: dict[tuple[str, int], set[str]]
         # GPU on an exclusive worker node keeps its per-device series so it stays visible.
         if roles is not None and (hostname, gpu_index) not in roles:
             continue
-        node_totals.setdefault(hostname, {})
-        node_totals[hostname][timestamp] = node_totals[hostname].get(timestamp, 0.0) + watts
+        if (hostname, gpu_index) not in excluded:
+            node_totals.setdefault(hostname, {})
+            node_totals[hostname][timestamp] = node_totals[hostname].get(timestamp, 0.0) + watts
         if roles is not None:
             for role in roles.get((hostname, gpu_index), ()):
                 by_host = role_totals.setdefault(role, {}).setdefault(hostname, {})
@@ -971,7 +999,8 @@ def build_reports(log_dir: Path, *, cpu_samples_csv: Path | None = None) -> list
 
     cpu_samples = load_cpu_samples(paths.cpu_samples_csv) if paths.cpu_samples_csv else None
     gpu_roles = load_gpu_roles(paths.gpu_manifest) if paths.gpu_manifest else None
-    gpu_samples = load_gpu_samples(paths.gpu_samples_csv, gpu_roles) if paths.gpu_samples_csv else None
+    gpu_pools = load_gpu_pool_devices(paths.gpu_manifest) if paths.gpu_manifest else frozenset()
+    gpu_samples = load_gpu_samples(paths.gpu_samples_csv, gpu_roles, gpu_pools) if paths.gpu_samples_csv else None
 
     return [build_concurrency_report(window, cpu_samples, gpu_samples) for window in windows]
 

@@ -41,6 +41,7 @@ from srtctl.analysis.power_energy_report import (
     build_concurrency_report,
     discover_run,
     load_cpu_samples_from,
+    load_gpu_pool_devices,
     load_gpu_roles,
     load_gpu_samples_from,
     report_to_dict,
@@ -233,7 +234,8 @@ class IncrementalPowerEmitter:
         gpu_samples = None
         if paths.gpu_samples_csv is not None:
             roles = load_gpu_roles(paths.gpu_manifest) if paths.gpu_manifest else None
-            gpu_samples = load_gpu_samples_from(read_csv_tolerantly(paths.gpu_samples_csv), roles)
+            pools = load_gpu_pool_devices(paths.gpu_manifest) if paths.gpu_manifest else frozenset()
+            gpu_samples = load_gpu_samples_from(read_csv_tolerantly(paths.gpu_samples_csv), roles, pools)
             if not gpu_samples.per_device and not gpu_samples.per_node:
                 raise PowerReportError(f"no GPU power samples yet in {paths.gpu_samples_csv}")
 

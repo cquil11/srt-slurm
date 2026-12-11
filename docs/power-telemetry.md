@@ -218,8 +218,11 @@ For any `kind: custom` exporter:
 one row per observation, `(scrape_seq, hostname, gpu_index)` unique. Rows are
 never interpolated, averaged, or role-attributed — role and heterogeneous
 group live once in the manifest topology. The collector retains all GPU samples,
-including idle GPUs on an exclusive worker node. GPU energy totals include only
-worker GPUs; CPU energy remains whole socket. A service pool node
+including idle GPUs on an exclusive worker node. GPU energy totals (`gpu_per_node`,
+`gpu_total_joules`, GPU perf/W) include only engine worker GPUs; a pool's GPUs get
+their own per-role row under the service's name but stay out of the totals. A
+services-only job has no engine GPUs, so its totals are its pool GPUs. CPU energy
+remains whole socket. A service pool node
 (`services[].nodes`) is planned whole: each of the job's `gpus_per_node` GPUs on
 it is expected with `"kind": "pool"`, the service's name as `worker_role`, and the
 node's ordinal in its pool as `worker_index`. Engine assignments omit `kind` and

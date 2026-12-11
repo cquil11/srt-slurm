@@ -23,6 +23,7 @@ from srtctl.analysis.power_energy_report import (
     detect_benchmark_type,
     discover_run,
     load_cpu_samples,
+    load_gpu_pool_devices,
     load_gpu_roles,
     load_gpu_samples,
     render_table,
@@ -428,6 +429,62 @@ def test_load_gpu_roles_and_per_role_aggregation(tmp_path: Path) -> None:
 
     _prefill_times, prefill_watts = samples.per_role["prefill"]["node-a"]
     assert list(prefill_watts) == [100.0, 110.0]  # only gpu0, which is solely "prefill"
+
+
+def _pool_run(tmp_path: Path, *, with_engine: bool) -> ConcurrencyReport:
+    """decode on node-a GPUs 0-1 (300 W each) and a ``train`` pool on node-b (2 GPUs, 100 W each)."""
+    from srtctl.core.power.topology import build_expected_devices, build_pool_expected_devices
+    from srtctl.core.topology import Process
+
+    engine = [
+        Process(
+            node="node-a",
+            gpu_indices=frozenset(range(2)),
+            sys_port=8081,
+            http_port=30000,
+            endpoint_mode="decode",
+            endpoint_index=0,
+        )
+    ]
+    devices = [
+        *(build_expected_devices(engine) if with_engine else []),
+        *build_pool_expected_devices({"train": ("node-b",)}, gpus_per_node=2),
+    ]
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps({"expected_devices": [device.to_dict() for device in devices]}))
+
+    gpu_csv = tmp_path / "samples.csv"
+    with gpu_csv.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            ["schema_version", "timestamp_unix", "scrape_seq", "hostname", "gpu_index", "gpu_uuid", "power_w"]
+        )
+        for seq, timestamp in enumerate(np.arange(99.0, 112.0, 1.0)):
+            for device in devices:
+                watts = 300.0 if device.hostname == "node-a" else 100.0
+                uuid = f"GPU-{device.hostname}-{device.gpu_index}"
+                writer.writerow([1, timestamp, seq, device.hostname, device.gpu_index, uuid, watts])
+
+    samples = load_gpu_samples(gpu_csv, load_gpu_roles(manifest_path), load_gpu_pool_devices(manifest_path))
+    return build_concurrency_report(_window(), None, samples)
+
+
+def test_pool_gpus_get_a_role_row_but_stay_out_of_a_serving_jobs_gpu_total(tmp_path: Path) -> None:
+    report = _pool_run(tmp_path, with_engine=True)
+
+    assert [b.label for b in report.gpu_per_node] == ["gpu/node-a"]
+    assert report.gpu_total_joules == pytest.approx(2 * 300.0 * 10.0)
+    roles = {b.label: b.joules for b in report.gpu_per_role}
+    assert roles == pytest.approx({"gpu/node-a/decode": 6000.0, "gpu/node-b/train": 2000.0})
+    assert {b.label for b in report.gpu_per_device} >= {"gpu/node-b/gpu0", "gpu/node-b/gpu1"}
+
+
+def test_a_services_only_job_totals_its_pool_gpus(tmp_path: Path) -> None:
+    report = _pool_run(tmp_path, with_engine=False)
+
+    assert [b.label for b in report.gpu_per_node] == ["gpu/node-b"]
+    assert report.gpu_total_joules == pytest.approx(2 * 100.0 * 10.0)
+    assert [b.label for b in report.gpu_per_role] == ["gpu/node-b/train"]
 
 
 # ---------------------------------------------------------------------------
